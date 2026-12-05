@@ -2,7 +2,7 @@
 
 ## Summary
 
-Flux is a browser-based, device-to-device streaming site. Streaming needs no Docker, media upload, Python service, FFmpeg, or HLS server. Python is used only for optional offline PPO training.
+Flux is a browser-based, device-to-device streaming site. Streaming needs no Docker, media upload, Python service, FFmpeg, or HLS server. Python is used only for optional offline PPO and DQN training.
 
 The website has two roles:
 
@@ -65,7 +65,7 @@ Five joint audio/video levels:
 
 ## Controllers
 
-The server chooses one of three controllers: **Q-table**, **PPO**, or **Manual** (one fixed level for all clients). A rule-based **safety controller** backs up the two learned ones. Active policies are never updated during a stream.
+The server chooses one of four controllers: **Q-table**, **PPO**, **DQN**, or **Manual** (one fixed level for all clients). A rule-based **safety controller** backs up the learned ones. Active policies are never updated during a stream.
 
 ### Telemetry
 
@@ -114,6 +114,14 @@ Estimated capacity is the lower of the available outgoing bitrate and the downli
 - Exported as JSON weight matrices and evaluated in TypeScript.
 - A proposed jump of more than two levels during a freeze goes to the safety controller.
 
+### DQN
+
+- DQN and Double DQN (stable-baselines3) trained offline in Python on the PPO environment, one model per room size, each serving all three reward modes. Both run under the **DQN** controller.
+- Same observation as PPO. The network is 128×128 with ReLU and has one output per action: 5 for one viewer, or 25 level pairs for two.
+- No actions are masked in training. In the browser the highest-valued action whose levels the source supports for every viewer is chosen.
+- Exported files use `kind: "dqn"`, so builds without DQN support reject them instead of reading them as PPO.
+- A proposed jump of more than two levels during a freeze goes to the safety controller.
+
 ### Safety controller
 
 Network health is judged from the worst client, and each client moves from its own current level. It steps down one level (two in Stall Avoidant) on a freeze, headroom below 0.75, delivery below 50%, or loss of at least 8%. Otherwise it probes upward when delivery and loss are healthy, with timing that depends on the reward mode, and adds a further step when headroom is at least 1.5.
@@ -140,7 +148,7 @@ Network health is judged from the worst client, and each client moves from its o
   - Source preview, room code, and connected clients.
   - Per client: quality level, ICE state, outbound bitrate, RTT, and loss.
   - Controller, reward-mode, and manual-level selectors.
-  - History of the last 12 decisions: controller, state bins and key, level changes, Q-value or PPO logit score, and a reason that notes source capping.
+  - History of the last 12 decisions: controller, state bins and key, level changes, Q-value (Q-table and DQN) or PPO logit score, and a reason that notes source capping.
 - Client dashboard:
   - Live player with native controls.
   - Connection status, quality level, inbound bitrate, RTT, loss, jitter, dropped frames, and network type.
@@ -149,7 +157,7 @@ Network health is judged from the worst client, and each client moves from its o
 - Policies page:
   - Network-profile editor, reward mode, and viewer count.
   - Training progress and cancellation.
-  - Per policy: mean reward, freeze rate, and state count (layer count for PPO).
+  - Per policy: mean reward, freeze rate, and state count (layer count for PPO and DQN).
   - Activation, deletion, import, and export. One policy is pinned at a time; otherwise the newest compatible one is used.
 - Signaling API:
   - `POST /api/rooms`
@@ -159,7 +167,7 @@ Network health is judged from the worst client, and each client moves from its o
   - `POST /api/rooms/:code/leave`
   - `DELETE /api/rooms/:code`
   - `GET /api/ice-config`
-- TypeScript types live in `lib/types.ts`. Policy artifacts are versioned: schema 2 for Q-tables, schema 3 for PPO.
+- TypeScript types live in `lib/types.ts`. Policy artifacts are versioned: schema 2 for Q-tables, schema 3 for PPO (`kind: "mlp"`) and DQN (`kind: "dqn"`).
 
 ## Comparing controllers
 
@@ -172,6 +180,7 @@ Current coverage:
 - Unit tests: state discretization, joint-action encoding, reward ordering, impairment severity, seeded Q-training reproducibility, table lookup and safety fallback, and manual quality application.
 - Recovery tests: source-track state and listeners, and reconnection timing, retry limit, and cancellation.
 - PPO runtime tests: observation feature order, history padding, clamping and neutral second slot, MLP forward pass, masked argmax, per-viewer source masking, and the safety handoff.
+- DQN tests: ReLU forward pass, joint-action decoding and masking, safety handoff, PPO/DQN policy selection, and that the exported DQN files give PyTorch's Q-values. `training/dqn_test.py` checks the joint-action wrapper and the Double DQN target.
 - Signaling tests (in-memory store): targeted delivery, two-client limit, token checks, slot reuse, signal ordering, and room ending.
 - `npm run test:webrtc` (needs a running server and Chromium): joining, received video, decision history, quality increase, manual override, second client, reload and rejoin, and room ending.
 
@@ -182,7 +191,7 @@ Current coverage:
 - Connection-type hints in the Q-state, a latency reward term, and device encoding limits in synthetic training.
 - Starter profiles for constrained mobile and unstable wireless networks (only a wide-range default exists).
 - Versioned signaling envelopes and telemetry.
-- Tests for the exported PPO models and TypeScript/Python observation parity, epsilon decay, switching and underutilization behavior, Redis behavior, TTLs, room-code collisions, rate limits, source replacement, two-client contention, and mobile layouts.
+- Tests for the exported PPO models, epsilon decay, switching and underutilization behavior, Redis behavior, TTLs, room-code collisions, rate limits, source replacement, two-client contention, and mobile layouts.
 
 ## Acceptance criteria
 

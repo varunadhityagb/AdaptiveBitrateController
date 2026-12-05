@@ -4,8 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Header } from "@/components/header";
 import { deletePolicy, listPolicies, savePolicy, setActivePolicy } from "@/lib/policy-storage";
 import { DEFAULT_PROFILE } from "@/lib/qlearning";
-import { isMlpPolicy } from "@/lib/types";
-import type { MlpPolicyArtifact, PolicyArtifact, PolicyProfile, TrainingProgress } from "@/lib/types";
+import { isDqnPolicy, isMlpPolicy, isQTablePolicy } from "@/lib/types";
+import type { DqnPolicyArtifact, MlpPolicyArtifact, PolicyArtifact, PolicyProfile, TrainingProgress, QTableArtifact } from "@/lib/types";
+
+const algorithmName = (policy: MlpPolicyArtifact | DqnPolicyArtifact) =>
+  policy.kind === "mlp" ? "PPO" : policy.algorithm === "double-dqn" ? "Double DQN" : "DQN";
+const describeTable = ({ profile }: QTableArtifact) => `${profile.rewardMode} · ${profile.viewers} viewer${profile.viewers > 1 ? "s" : ""}`;
 
 export default function TrainPage() {
   const [profile, setProfile] = useState(DEFAULT_PROFILE);
@@ -41,8 +45,8 @@ export default function TrainPage() {
     try {
       const policy = JSON.parse(await file.text()) as PolicyArtifact;
       const validQTable = policy.schemaVersion === 2 && "qTable" in policy && Boolean(policy.profile);
-      const validMlp = policy.schemaVersion === 3 && (policy as MlpPolicyArtifact).kind === "mlp" && "layers" in policy;
-      if (!validQTable && !validMlp) throw new Error("Unsupported or outdated policy file");
+      const validNetwork = (isMlpPolicy(policy) || isDqnPolicy(policy)) && "layers" in policy;
+      if (!validQTable && !validNetwork) throw new Error("Unsupported or outdated policy file");
       await savePolicy(policy); await refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not import policy"); }
     finally { setPolicyAction(""); }
@@ -55,7 +59,7 @@ export default function TrainPage() {
   function exportPolicy(policy: PolicyArtifact) {
     setPolicyAction(`${policy.id}:export`);
     const url = URL.createObjectURL(new Blob([JSON.stringify(policy)], { type: "application/json" }));
-    const a = document.createElement("a"); a.href = url; a.download = `${policy.profile.name}.qtable.json`; a.click(); URL.revokeObjectURL(url);
+    const a = document.createElement("a"); a.href = url; a.download = `${policy.profile.name}.${isQTablePolicy(policy) ? "qtable" : policy.kind}.json`; a.click(); URL.revokeObjectURL(url);
     window.setTimeout(() => setPolicyAction(""), 350);
   }
   async function removePolicy(id: string) {
@@ -86,10 +90,10 @@ export default function TrainPage() {
     </section>
     <aside>
       <div className="section-heading"><h2>Saved policies</h2><label className={`button small ${policyAction ? "disabled" : ""}`}>{policyAction === "import" ? "Importing…" : "Import"}<input disabled={Boolean(policyAction)} hidden type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && void importPolicy(e.target.files[0])} /></label></div>
-      <p className="mode-help">Reward model v2 favors sustainable quality and tolerates minor frame drops. The training simulator has changed: retrain older Q-tables and re-import PPO policies. PPO policies are trained offline in Python (see training/) — import an exported policy JSON above.</p>
+      <p className="mode-help">Reward model v2 favors sustainable quality and tolerates minor frame drops. The training simulator has changed: retrain older Q-tables and re-import PPO policies. PPO and DQN policies are trained offline in Python (see training/) — import an exported policy JSON above.</p>
       <div className="policy-list">{policies.length === 0 && <div className="empty">No policies yet. Train one to replace the safe runtime fallback.</div>}
-        {policies.map((policy) => { const mlp = isMlpPolicy(policy); return <article className="policy" key={policy.id}><small>{mlp ? `PPO · ${policy.profile.rewardModes.join("/")} · ${policy.profile.viewers.join("/")} viewer(s)` : `${policy.profile.rewardMode} · ${policy.profile.viewers} viewer${policy.profile.viewers > 1 ? "s" : ""}`}</small><h3>{policy.profile.name}</h3>
-          <div className="policy-stats"><span>Reward <b>{policy.evaluation.averageReward.toFixed(2)}</b></span><span>Freeze <b>{(policy.evaluation.freezeRate * 100).toFixed(1)}%</b></span><span>{mlp ? "Layers" : "States"} <b>{mlp ? policy.layers.length : Object.keys(policy.qTable).length}</b></span></div>
+        {policies.map((policy) => { const network = isQTablePolicy(policy) ? null : policy; return <article className="policy" key={policy.id}><small>{network ? `${algorithmName(network)} · ${network.profile.rewardModes.join("/")} · ${network.profile.viewers.join("/")} viewer(s)` : describeTable(policy as QTableArtifact)}</small><h3>{policy.profile.name}</h3>
+          <div className="policy-stats"><span>Reward <b>{policy.evaluation.averageReward.toFixed(2)}</b></span><span>Freeze <b>{(policy.evaluation.freezeRate * 100).toFixed(1)}%</b></span><span>{network ? "Layers" : "States"} <b>{network ? network.layers.length : Object.keys((policy as QTableArtifact).qTable).length}</b></span></div>
           <div className="row"><button disabled={Boolean(policyAction)} className="button small primary" onClick={() => activate(policy)}>{policyAction === `${policy.id}:activate` ? "Activating…" : "Activate"}</button><button disabled={Boolean(policyAction)} className="button small" onClick={() => exportPolicy(policy)}>{policyAction === `${policy.id}:export` ? "Exporting…" : "Export"}</button><button disabled={Boolean(policyAction)} className="button small danger" onClick={() => void removePolicy(policy.id)}>{policyAction === `${policy.id}:delete` ? "Deleting…" : "Delete"}</button></div>
         </article>; })}
       </div>

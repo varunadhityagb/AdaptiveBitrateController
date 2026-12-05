@@ -144,12 +144,24 @@ export interface MlpPolicyArtifact {
   evaluation: EvaluationSummary;
 }
 
+/** A Q-network exported from training/. It has its own `kind` so that builds without DQN support
+ * reject the file instead of running it as PPO. One model serves one room size: 5 outputs for one
+ * viewer, 25 joint actions for two (indexed as in encodeAction). */
+export interface DqnPolicyArtifact extends Omit<MlpPolicyArtifact, "kind"> {
+  kind: "dqn";
+  algorithm: "dqn" | "double-dqn";
+  activation: "relu";
+}
+
 // QTableArtifact keeps schemaVersion: 2 unchanged for backward compatibility;
 // `kind` is optional there and defaults to "qtable" when absent.
-export type PolicyArtifact = (QTableArtifact & { kind?: "qtable" }) | MlpPolicyArtifact;
+export type PolicyArtifact = (QTableArtifact & { kind?: "qtable" }) | MlpPolicyArtifact | DqnPolicyArtifact;
 
 export function isMlpPolicy(p: PolicyArtifact): p is MlpPolicyArtifact {
   return p.schemaVersion === 3 && (p as MlpPolicyArtifact).kind === "mlp";
+}
+export function isDqnPolicy(p: PolicyArtifact): p is DqnPolicyArtifact {
+  return p.schemaVersion === 3 && (p as DqnPolicyArtifact).kind === "dqn";
 }
 export function isQTablePolicy(p: PolicyArtifact): p is QTableArtifact {
   return p.schemaVersion === 2;

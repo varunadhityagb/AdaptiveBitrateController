@@ -1,13 +1,14 @@
-/** Every method under comparison implements Controller. To add one (DQN, LinUCB, ...), write a
+/** Every method under comparison implements Controller. To add one (LinUCB, ...), write a
  * factory here that calls the same runtime function the host page uses, then register it in
  * scripts/compare.ts. */
 import { QUALITY_LEVELS } from "../levels";
 import { buildObsInput, type ViewerHistory } from "../policy/inputs";
+import { decideDqn } from "../policy/dqn";
 import { decidePpo } from "../policy/ppo";
 import { decideQTable } from "../policy/qtable";
 import { safetyDecision } from "../policy/safety";
 import { discretizeState } from "../qlearning";
-import type { MlpPolicyArtifact, PeerTelemetry, QTableArtifact, RewardMode } from "../types";
+import type { DqnPolicyArtifact, MlpPolicyArtifact, PeerTelemetry, QTableArtifact, RewardMode } from "../types";
 
 export interface Observation {
   telemetry: PeerTelemetry[];
@@ -65,6 +66,18 @@ export const ppoController = (policyFor: (viewers: 1 | 2) => MlpPolicyArtifact):
   start: () => (o) => {
     const input = buildObsInput(o.telemetry, o.current, o.switchAgesSec, o.histories, o.mode);
     const result = decidePpo(policyFor(o.viewers), input, o.telemetry, o.current, sharedAge(o), o.viewers,
+      o.current.map(() => o.allowed));
+    return { levels: result.levels, fallback: result.source === "safety" };
+  },
+});
+
+export const DQN_NAMES: Record<DqnPolicyArtifact["algorithm"], string> = { dqn: "DQN", "double-dqn": "Double DQN" };
+
+export const dqnController = (name: string, policyFor: (viewers: 1 | 2) => DqnPolicyArtifact): Controller => ({
+  name,
+  start: () => (o) => {
+    const input = buildObsInput(o.telemetry, o.current, o.switchAgesSec, o.histories, o.mode);
+    const result = decideDqn(policyFor(o.viewers), input, o.telemetry, o.current, sharedAge(o), o.viewers,
       o.current.map(() => o.allowed));
     return { levels: result.levels, fallback: result.source === "safety" };
   },

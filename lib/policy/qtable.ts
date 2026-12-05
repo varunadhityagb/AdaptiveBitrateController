@@ -5,7 +5,7 @@ import type { DiscreteState, PeerTelemetry, QTableArtifact, RewardMode } from ".
 export interface Decision {
   levels: number[];
   qValue?: number;
-  source: "qtable" | "ppo" | "safety" | "manual";
+  source: "qtable" | "ppo" | "dqn" | "safety" | "manual";
   state: DiscreteState;
 }
 

@@ -1,6 +1,6 @@
 # Flux — Adaptive P2P Bitrate Selector
 
-Flux is a direct device-to-device streaming website with two adaptive controllers: tabular Q-learning (trained in the browser) and PPO (trained offline in Python, run in the browser). One device opens **Server Mode**, chooses a local video, camera, or screen, and shares a six-character room code. Up to two devices join in **Client Mode**. Media is encrypted and sent with WebRTC; it is never uploaded to the application server.
+Flux is a direct device-to-device streaming website with three learned adaptive controllers: tabular Q-learning (trained in the browser), and PPO and DQN (both trained offline in Python, run in the browser). One device opens **Server Mode**, chooses a local video, camera, or screen, and shares a six-character room code. Up to two devices join in **Client Mode**. Media is encrypted and sent with WebRTC; it is never uploaded to the application server.
 
 ## What is implemented
 
@@ -9,6 +9,7 @@ Flux is a direct device-to-device streaming website with two adaptive controller
 - Joint one/two-viewer bitrate actions applied with `RTCRtpSender.setParameters()`.
 - Browser-local Q-learning in a Web Worker with Balanced, Quality, and Stall Avoidant rewards.
 - Offline PPO (MaskablePPO) trained in Python, exported to JSON, and evaluated in the browser with a plain-TypeScript MLP forward pass; a safety controller takes over on unsafe jumps.
+- Offline DQN and Double DQN trained in Python and run the same way as PPO, with one Q-value per joint action.
 - IndexedDB policy storage plus JSON import/export.
 - Expiring, token-scoped signaling rooms using Upstash Redis in production.
 - In-memory signaling fallback for single-process local development.
@@ -39,13 +40,13 @@ Vercel stores and forwards SDP/ICE signaling metadata only. WebRTC media does no
 
 ## Demonstration
 
-1. Open **Policies** and train one-viewer and/or two-viewer Q-tables, or import an exported PPO policy (see below). The newest compatible policy is selected automatically; **Activate** pins a preferred policy.
+1. Open **Policies** and train one-viewer and/or two-viewer Q-tables, or import an exported PPO or DQN policy (see below). The newest compatible policy is selected automatically; **Activate** pins a preferred policy.
 2. Open **Server**, select a local file, camera, or screen, and create a room.
 3. Open **Client** on another device and enter the room code. Repeat for a second viewer if desired.
 4. Use browser network throttling or different physical networks to observe the host dashboard change per-viewer quality every two seconds.
-5. The decision panel identifies whether a Q-table entry, the PPO network, or the conservative safety fallback made the decision.
+5. The decision panel identifies whether a Q-table entry, the PPO or DQN network, or the conservative safety fallback made the decision.
 
-The Server dashboard's **Controller** selector switches between Q-table RL, PPO, and Manual quality; the **QoE objective** selector switches between Balanced, Quality, and Stall Avoidant. When no compatible trained policy exists, the safety controller probes upward after stable delivery instead of remaining permanently at Economy; Manual quality applies the selected level directly.
+The Server dashboard's **Controller** selector switches between Q-table RL, PPO, DQN, and Manual quality; the **QoE objective** selector switches between Balanced, Quality, and Stall Avoidant. When no compatible trained policy exists, the safety controller probes upward after stable delivery instead of remaining permanently at Economy; Manual quality applies the selected level directly.
 
 Q-table policies use reward-model schema v2. Older saved or exported tables are ignored; retrain them from the Policies page.
 
@@ -71,17 +72,34 @@ Then open **Policies** in the app, click **Import**, and select `policy_v1.json`
 
 The observation vector is defined once in `shared/obs-spec.json` and built identically by `lib/policy/spec.ts` and `training/envs/live_webrtc_env.py`. Change the spec, retrain, and re-export together. A single exported model serves all three QoE objectives via a one-hot mode input.
 
+## DQN training (optional, offline)
+
+Uses the same Python environment as PPO.
+
+```bash
+cd training
+python dqn_test.py                          # checks the joint-action wrapper and the Double DQN target
+python train_dqn.py                         # DQN and Double DQN, one and two viewers (1.5M steps each)
+python export_policy.py --algo dqn ddqn     # writes dqn_v*.json, ddqn_v*.json and dqn_parity_fixture.json
+cd .. && npm run compare -- --embed
+```
+
+Import `dqn_v1.json` and `dqn_v2.json` (or the `ddqn_` pair) on the **Policies** page and choose **Controller → DQN**. Both pairs run under that one controller; if both are imported, **Activate** pins one for its room size, and otherwise the newest is used. Only one policy can be pinned at a time, so to use Double DQN for both room sizes, import only the `ddqn_` files. Unlike PPO, each model serves one room size, and two viewers share one choice among 25 level pairs.
+
+The DQN models were trained with all five levels available and mostly do worse than PPO when the source caps them (any source below 1080p). See [REPORT.md](./REPORT.md#sources-that-cap-the-levels).
+
 ## Comparing controllers
 
 ```bash
 npm run compare
 ```
 
-This is the standard way to compare methods. It runs fixed Medium, a rate-based rule, the safety controller, Q-learning and PPO through the same seeded network traces, using the same decision code as the Server page, and writes `results/comparison.md` and `results/comparison.json`.
+This is the standard way to compare methods. It runs fixed Medium, a rate-based rule, the safety controller, Q-learning, PPO, DQN and Double DQN through the same seeded network traces, using the same decision code as the Server page, and writes `results/comparison.md` and `results/comparison.json`.
 
 - Scenarios: `mixed`, `broadband`, `mobile`, `unstable`; one and two viewers; all three QoE objectives. Limit with `--scenario mixed` (repeatable), `--episodes`, `--steps` or `--seed`.
 - Q-tables are trained on the spot with the app's default profile. Pass `--qtable file.json` (repeatable) to evaluate exported tables.
 - PPO policies default to `training/policy_v1.json` and `policy_v2.json`; override with `--ppo`.
+- DQN files default to `training/dqn_v*.json` and `ddqn_v*.json` and are skipped if absent; files passed with `--dqn` replace them. Use `--only DQN` (repeatable) to run selected methods beside the safety controller.
 - Compare rewards only within one objective, since each objective weights them differently.
 - The **Fallback** column is the share of decisions a learned method handed to the safety controller. A high value means the row mostly measures the safety controller.
 

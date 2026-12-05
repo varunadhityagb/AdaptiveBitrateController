@@ -20,6 +20,14 @@ describe("forward", () => {
   });
 });
 
+describe("forward with ReLU", () => {
+  it("clips negative hidden values and leaves the output layer linear", () => {
+    const layers = [{ W: [[1], [-1]], b: [0, 0] }, { W: [[2, 5]], b: [-10] }];
+    expect(forward(layers, [3], "relu")).toEqual([-4]); // hidden [3, 0]
+    expect(forward(layers, [-3], "relu")).toEqual([5]); // hidden [0, 3]
+  });
+});
+
 describe("maskedArgmax", () => {
   it("picks the largest logit when unmasked", () => {
     expect(maskedArgmax([-2, 5, 1])).toBe(1);

@@ -1,5 +1,5 @@
-import type { MlpPolicyArtifact, PolicyArtifact, QTableArtifact } from "./types";
-import { isMlpPolicy, isQTablePolicy } from "./types";
+import type { DqnPolicyArtifact, MlpPolicyArtifact, PolicyArtifact, QTableArtifact } from "./types";
+import { isDqnPolicy, isMlpPolicy, isQTablePolicy } from "./types";
 
 const DB_NAME = "abr-policies";
 const STORE = "policies";
@@ -29,7 +29,7 @@ export async function listPolicies(): Promise<PolicyArtifact[]> {
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE).objectStore(STORE).getAll();
     request.onsuccess = () => resolve((request.result as PolicyArtifact[])
-      .filter((policy) => policy.schemaVersion === 2 || (policy.schemaVersion === 3 && (policy as MlpPolicyArtifact).kind === "mlp"))
+      .filter((policy) => policy.schemaVersion === 2 || isMlpPolicy(policy) || isDqnPolicy(policy))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
     request.onerror = () => reject(request.error);
   });
@@ -54,9 +54,19 @@ export async function getPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifac
     ?? policies.find((p) => p.profile.viewers === viewers && p.profile.rewardMode === rewardMode);
 }
 
-export async function getMlpPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifact["profile"]["rewardMode"]) {
-  const policies = (await listPolicies()).filter(isMlpPolicy);
+async function networkPolicyForMode<T extends MlpPolicyArtifact | DqnPolicyArtifact>(
+  isKind: (p: PolicyArtifact) => p is T, viewers: 1 | 2, rewardMode: QTableArtifact["profile"]["rewardMode"],
+) {
+  const policies = (await listPolicies()).filter(isKind);
   const activeId = localStorage.getItem(ACTIVE);
-  const matches = (p: MlpPolicyArtifact) => p.profile.viewers.includes(viewers) && p.profile.rewardModes.includes(rewardMode);
+  const matches = (p: T) => p.profile.viewers.includes(viewers) && p.profile.rewardModes.includes(rewardMode);
   return policies.find((p) => p.id === activeId && matches(p)) ?? policies.find(matches);
+}
+
+export function getMlpPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifact["profile"]["rewardMode"]) {
+  return networkPolicyForMode(isMlpPolicy, viewers, rewardMode);
+}
+
+export function getDqnPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifact["profile"]["rewardMode"]) {
+  return networkPolicyForMode(isDqnPolicy, viewers, rewardMode);
 }

@@ -1,11 +1,16 @@
 export interface MlpLayer { W: number[][]; b: number[]; }
 
+export type Activation = "tanh" | "relu";
+
+const ACTIVATIONS: Record<Activation, (x: number) => number> = { tanh: Math.tanh, relu: (x) => Math.max(0, x) };
+
 /**
- * Plain feed-forward pass. Every layer but the last applies tanh (SB3's
- * default PPO activation for MlpExtractor); the last layer is the raw
- * action_net output (logits), left unactivated.
+ * Plain feed-forward pass. Every layer but the last applies the activation: tanh
+ * for PPO (SB3's default for MlpExtractor), ReLU for DQN's Q-network. The last
+ * layer is the raw output (logits or Q-values), left unactivated.
  */
-export function forward(layers: MlpLayer[], x: number[]): number[] {
+export function forward(layers: MlpLayer[], x: number[], activation: Activation = "tanh"): number[] {
+  const activate = ACTIVATIONS[activation];
   let h = x;
   layers.forEach((layer, i) => {
     const next = layer.b.map((bias, j) => {
@@ -14,7 +19,7 @@ export function forward(layers: MlpLayer[], x: number[]): number[] {
       for (let k = 0; k < row.length; k++) sum += row[k] * h[k];
       return sum;
     });
-    h = i < layers.length - 1 ? next.map(Math.tanh) : next;
+    h = i < layers.length - 1 ? next.map(activate) : next;
   });
   return h;
 }
