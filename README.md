@@ -55,20 +55,37 @@ Local-file capture and screen sharing are capability-dependent. The UI reports u
 
 ## PPO training (optional, offline)
 
-Requires Python 3.10+ (PyTorch is large; a GPU is not required).
+Requires Python 3.10+ (PyTorch is large; a GPU is not required, and the CPU build from download.pytorch.org is much smaller).
 
 ```bash
 cd training
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python train.py            # writes model_v1.zip and model_v2.zip (~1.5M steps each)
-python evaluate.py         # compares PPO vs safety controller vs rate-based; prints results only
+python parity_test.py      # checks the Python simulator against the app's TypeScript one
+python train.py            # writes model_v1.zip and model_v2.zip (1.5M steps each)
 python export_policy.py    # writes policy_v1.json and policy_v2.json
+cd .. && npm run compare -- --embed   # scores them and records the result inside each policy
 ```
 
 Then open **Policies** in the app, click **Import**, and select `policy_v1.json` and `policy_v2.json`. On the Server page choose **Controller → PPO**.
 
 The observation vector is defined once in `shared/obs-spec.json` and built identically by `lib/policy/spec.ts` and `training/envs/live_webrtc_env.py`. Change the spec, retrain, and re-export together. A single exported model serves all three QoE objectives via a one-hot mode input.
+
+## Comparing controllers
+
+```bash
+npm run compare
+```
+
+This is the standard way to compare methods. It runs fixed Medium, a rate-based rule, the safety controller, Q-learning and PPO through the same seeded network traces, using the same decision code as the Server page, and writes `results/comparison.md` and `results/comparison.json`.
+
+- Scenarios: `mixed`, `broadband`, `mobile`, `unstable`; one and two viewers; all three QoE objectives. Limit with `--scenario mixed` (repeatable), `--episodes`, `--steps` or `--seed`.
+- Q-tables are trained on the spot with the app's default profile. Pass `--qtable file.json` (repeatable) to evaluate exported tables.
+- PPO policies default to `training/policy_v1.json` and `policy_v2.json`; override with `--ppo`.
+- Compare rewards only within one objective, since each objective weights them differently.
+- The **Fallback** column is the share of decisions a learned method handed to the safety controller. A high value means the row mostly measures the safety controller.
+
+To add a method, implement `Controller` in `lib/compare/controllers.ts` and register it in `scripts/compare.ts`. Do not train or tune on the evaluation seeds (90000 and up).
 
 ## Quality levels
 

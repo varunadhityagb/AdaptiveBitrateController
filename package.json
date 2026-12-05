@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:webrtc": "node e2e/webrtc-smoke.mjs"
+    "test:webrtc": "node e2e/webrtc-smoke.mjs",
+    "compare": "node scripts/compare.mjs"
   },
   "dependencies": {
     "@upstash/redis": "^1.39.0",
@@ -28,6 +29,7 @@
     "jsdom": "^27.2.0",
     "playwright-core": "^1.55.0",
     "typescript": "^5.9.3",
+    "vite": "^8.3.1",
     "vitest": "^5.0.2"
   }
 }

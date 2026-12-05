@@ -24,8 +24,8 @@ def extract_layers(model: MaskablePPO):
                     "b": action_layer.bias.detach().cpu().numpy().tolist()})
     return layers
 
-def main(viewers: int):
-    model_path = os.path.join(os.path.dirname(__file__), f"model_v{viewers}.zip")
+def main(viewers: int, model_dir: str, out_dir: str):
+    model_path = os.path.join(model_dir, f"model_v{viewers}.zip")
     model = MaskablePPO.load(model_path)
     with open(SPEC_PATH) as f:
         obs_spec = json.load(f)
@@ -41,11 +41,14 @@ def main(viewers: int):
         "layers": extract_layers(model),
         "evaluation": {"averageReward": 0.0, "averageLevel": 0.0, "freezeRate": 0.0, "switchRate": 0.0, "underutilization": 0.0},
     }
-    out_path = os.path.join(os.path.dirname(__file__), f"policy_v{viewers}.json")
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, f"policy_v{viewers}.json")
     with open(out_path, "w") as f:
         json.dump(artifact, f)
-    print(f"Wrote {out_path} — run evaluate.py first and paste real numbers into 'evaluation' if you want them shown in /train.")
+    print(f"Wrote {out_path}. Fill in its evaluation with: npm run compare -- --embed")
 
 if __name__ == "__main__":
+    here = os.path.dirname(os.path.abspath(__file__))
+    directory = sys.argv[1] if len(sys.argv) > 1 else here
     for v in (1, 2):
-        main(v)
+        main(v, directory, directory)

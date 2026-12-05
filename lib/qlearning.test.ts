@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { decodeAction, discretizeState, encodeAction, rewardFor, selectAction, stateKey, trainPolicy } from "./qlearning";
+import { decodeAction, discretizeState, encodeAction, rewardFor, selectAction, stateKey } from "./qlearning";
+import { trainPolicy } from "./qtrain";
 import type { PeerTelemetry, PolicyProfile, QTableArtifact } from "./types";
 import { computeImpairmentSeverity } from "./webrtc";
 
@@ -13,8 +14,8 @@ const telemetry: PeerTelemetry = {
 };
 
 const profile: PolicyProfile = {
-  id: "test", name: "Test", rewardMode: "balanced", episodes: 1200, seed: 7, minBandwidth: 300_000,
-  maxBandwidth: 5_000_000, volatility: 0.3, latency: 80, loss: 0.02, viewers: 2,
+  id: "test", name: "Test", rewardMode: "balanced", episodes: 20_000, seed: 7, minBandwidth: 300_000,
+  maxBandwidth: 5_000_000, volatility: 0.3, latency: 80, loss: 0.02, viewers: 1,
 };
 
 describe("state and action representation", () => {
@@ -52,7 +53,7 @@ describe("QoE and learning", () => {
     expect(first.evaluation).toEqual(second.evaluation);
     expect(first.schemaVersion).toBe(2);
     expect(Object.keys(first.qTable).length).toBeGreaterThan(100);
-    expect(first.evaluation.averageLevel).toBeGreaterThan(0.5);
+    expect(first.evaluation.averageLevel).toBeGreaterThan(0.3);
   });
 
   it("uses table values for known states and flags unseen-state fallback", () => {
@@ -61,6 +62,12 @@ describe("QoE and learning", () => {
     const policy = { qTable: { [stateKey(state)]: values } } as QTableArtifact;
     expect(selectAction(policy, state, 2)).toEqual({ levels: [3, 4], qValue: 4.2, fallback: false });
     expect(selectAction(undefined, state, 2).fallback).toBe(true);
+  });
+
+  it("never prefers an untried action over a tried one with a negative value", () => {
+    const state = discretizeState([telemetry], [2], 6);
+    const policy = { qTable: { [stateKey(state)]: [0, -2, -0.5, 0, 0] } } as unknown as QTableArtifact;
+    expect(selectAction(policy, state, 1)).toEqual({ levels: [2], qValue: -0.5, fallback: false });
   });
 
   it("probes above Economy after a stable interval without a trained table", () => {

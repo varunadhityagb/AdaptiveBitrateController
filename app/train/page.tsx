@@ -3,16 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Header } from "@/components/header";
 import { deletePolicy, listPolicies, savePolicy, setActivePolicy } from "@/lib/policy-storage";
+import { DEFAULT_PROFILE } from "@/lib/qlearning";
 import { isMlpPolicy } from "@/lib/types";
 import type { MlpPolicyArtifact, PolicyArtifact, PolicyProfile, TrainingProgress } from "@/lib/types";
 
-const defaults: PolicyProfile = {
-  id: "stable-broadband", name: "Stable broadband", rewardMode: "balanced", episodes: 10_000, seed: 42,
-  minBandwidth: 1_000_000, maxBandwidth: 10_000_000, volatility: 0.2, latency: 55, loss: 0.01, viewers: 2,
-};
-
 export default function TrainPage() {
-  const [profile, setProfile] = useState(defaults);
+  const [profile, setProfile] = useState(DEFAULT_PROFILE);
   const [policies, setPolicies] = useState<PolicyArtifact[]>([]);
   const [progress, setProgress] = useState<TrainingProgress | null>(null);
   const [error, setError] = useState("");
@@ -75,7 +71,7 @@ export default function TrainPage() {
         <label>Profile name<input value={profile.name} onChange={(e) => update("name", e.target.value)} /></label>
         <label>QoE objective<select value={profile.rewardMode} onChange={(e) => update("rewardMode", e.target.value as PolicyProfile["rewardMode"])}><option value="balanced">Balanced</option><option value="quality">Quality</option><option value="stall-avoidant">Stall avoidant</option></select></label>
         <label>Viewer count<select value={profile.viewers} onChange={(e) => update("viewers", Number(e.target.value) as 1 | 2)}><option value="1">One</option><option value="2">Two</option></select></label>
-        <label>Episodes<input type="number" min="1000" max="100000" value={profile.episodes} onChange={(e) => update("episodes", Number(e.target.value))} /></label>
+        <label>Training steps<input type="number" min="1000" max="5000000" value={profile.episodes} onChange={(e) => update("episodes", Number(e.target.value))} /></label>
         <label>Minimum bandwidth (Mbps)<input type="number" step="0.1" value={profile.minBandwidth / 1e6} onChange={(e) => update("minBandwidth", Number(e.target.value) * 1e6)} /></label>
         <label>Maximum bandwidth (Mbps)<input type="number" step="0.1" value={profile.maxBandwidth / 1e6} onChange={(e) => update("maxBandwidth", Number(e.target.value) * 1e6)} /></label>
         <label>Volatility<input type="number" step="0.05" min="0" max="1" value={profile.volatility} onChange={(e) => update("volatility", Number(e.target.value))} /></label>
@@ -90,7 +86,7 @@ export default function TrainPage() {
     </section>
     <aside>
       <div className="section-heading"><h2>Saved policies</h2><label className={`button small ${policyAction ? "disabled" : ""}`}>{policyAction === "import" ? "Importing…" : "Import"}<input disabled={Boolean(policyAction)} hidden type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && void importPolicy(e.target.files[0])} /></label></div>
-      <p className="mode-help">Reward model v2 favors sustainable quality and tolerates minor frame drops. Retrain policies created before this update. PPO policies are trained offline in Python (see training/) — import an exported policy JSON above.</p>
+      <p className="mode-help">Reward model v2 favors sustainable quality and tolerates minor frame drops. The training simulator has changed: retrain older Q-tables and re-import PPO policies. PPO policies are trained offline in Python (see training/) — import an exported policy JSON above.</p>
       <div className="policy-list">{policies.length === 0 && <div className="empty">No policies yet. Train one to replace the safe runtime fallback.</div>}
         {policies.map((policy) => { const mlp = isMlpPolicy(policy); return <article className="policy" key={policy.id}><small>{mlp ? `PPO · ${policy.profile.rewardModes.join("/")} · ${policy.profile.viewers.join("/")} viewer(s)` : `${policy.profile.rewardMode} · ${policy.profile.viewers} viewer${policy.profile.viewers > 1 ? "s" : ""}`}</small><h3>{policy.profile.name}</h3>
           <div className="policy-stats"><span>Reward <b>{policy.evaluation.averageReward.toFixed(2)}</b></span><span>Freeze <b>{(policy.evaluation.freezeRate * 100).toFixed(1)}%</b></span><span>{mlp ? "Layers" : "States"} <b>{mlp ? policy.layers.length : Object.keys(policy.qTable).length}</b></span></div>

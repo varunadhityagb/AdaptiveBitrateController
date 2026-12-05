@@ -1,6 +1,11 @@
 import { QUALITY_LEVELS, REWARD_WEIGHTS } from "./levels";
 import { safetyDecision } from "./policy/safety";
-import type { DiscreteState, EvaluationSummary, PeerTelemetry, PolicyProfile, QTableArtifact } from "./types";
+import type { DiscreteState, PeerTelemetry, PolicyProfile, QTableArtifact } from "./types";
+
+export const DEFAULT_PROFILE: PolicyProfile = {
+  id: "wide-range", name: "Wide range", rewardMode: "balanced", episodes: 1_000_000, seed: 42,
+  minBandwidth: 200_000, maxBandwidth: 20_000_000, volatility: 0.2, latency: 55, loss: 0.006, viewers: 2,
+};
 
 const bins = (value: number, edges: number[]) => edges.findIndex((edge) => value < edge) === -1
   ? edges.length
@@ -71,7 +76,7 @@ export function rewardFor(
   return w.quality * quality - impairmentPenalty - w.switching * switches - w.underuse * underuse;
 }
 
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   return () => {
     let t = seed += 0x6d2b79f5;
     t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -80,113 +85,10 @@ function mulberry32(seed: number) {
   };
 }
 
-function maxIndex(values: number[], random: () => number) {
-  const max = Math.max(...values);
-  const candidates = values.flatMap((value, index) => value === max ? [index] : []);
-  return candidates[Math.floor(random() * candidates.length)];
-}
-
-export function trainPolicy(profile: PolicyProfile, onProgress?: (episode: number, reward: number) => void): QTableArtifact {
-  const random = mulberry32(profile.seed);
-  const qTable: Record<string, number[]> = {};
-  const actionCount = profile.viewers === 1 ? 5 : 25;
-  let bandwidth = (profile.minBandwidth + profile.maxBandwidth) / 2;
-  let current = Array(profile.viewers).fill(0) as number[];
-
-  for (let episode = 0; episode < profile.episodes; episode++) {
-    const noise = (random() * 2 - 1) * profile.volatility * (profile.maxBandwidth - profile.minBandwidth);
-    bandwidth = Math.min(profile.maxBandwidth, Math.max(profile.minBandwidth, bandwidth * 0.75 + ((profile.minBandwidth + profile.maxBandwidth) / 2 + noise) * 0.25));
-    const deliveryRatio = Math.min(1.3, bandwidth / Math.max(QUALITY_LEVELS[current[0]].videoBitrate * profile.viewers, 1));
-    const synthetic: PeerTelemetry = {
-      timestamp: episode,
-      outboundBitrate: QUALITY_LEVELS[current[0]].videoBitrate * deliveryRatio,
-      inboundBitrate: QUALITY_LEVELS[current[0]].videoBitrate * deliveryRatio,
-      availableOutgoingBitrate: bandwidth / profile.viewers,
-      rtt: profile.latency * (0.7 + random() * 0.6),
-      packetLoss: Math.max(0, profile.loss + (random() - 0.5) * 0.02),
-      jitter: profile.latency / 3000 * (0.5 + random()),
-      framesDropped: deliveryRatio < 0.8 ? Math.round((1 - deliveryRatio) * 30) : 0,
-      framesDecoded: 60,
-      frameDropRate: deliveryRatio < 0.8 ? Math.min(0.4, 1 - deliveryRatio) : 0,
-      freezeCount: deliveryRatio < 0.55 ? 1 : 0,
-      freezeDuration: deliveryRatio < 0.55 ? (0.55 - deliveryRatio) * 3 : 0,
-      impairmentSeverity: Math.min(1, Math.max(0, (0.85 - deliveryRatio) / 0.5) + profile.loss * 2),
-      jitterBufferDelay: profile.latency / 1000,
-    };
-    const state = discretizeState(Array(profile.viewers).fill(synthetic), current, random() * 14);
-    const key = stateKey(state);
-    qTable[key] ??= Array(actionCount).fill(0);
-    const epsilon = Math.max(0.05, 1 - episode / (profile.episodes * 0.8));
-    const action = random() < epsilon ? Math.floor(random() * actionCount) : maxIndex(qTable[key], random);
-    const next = decodeAction(action, profile.viewers);
-    const requested = next.reduce((sum, level) => sum + QUALITY_LEVELS[level].videoBitrate, 0);
-    const overloadRatio = Math.max(0, requested - bandwidth) / Math.max(bandwidth, 1);
-    const impairment = Math.min(1, Math.max(0, overloadRatio - 0.03) / 0.5 + profile.loss * 2);
-    const reward = rewardFor(next, current, bandwidth, impairment, profile.rewardMode);
-    const nextSynthetic = { ...synthetic, freezeCount: impairment >= 0.5 ? 1 : 0, impairmentSeverity: impairment, availableOutgoingBitrate: bandwidth / profile.viewers };
-    const nextKey = stateKey(discretizeState(Array(profile.viewers).fill(nextSynthetic), next, 2));
-    qTable[nextKey] ??= Array(actionCount).fill(0);
-    qTable[key][action] += 0.1 * (reward + 0.95 * Math.max(...qTable[nextKey]) - qTable[key][action]);
-
-    current = next;
-    if (episode % Math.max(1, Math.floor(profile.episodes / 100)) === 0) onProgress?.(episode, reward);
-  }
-
-  const evaluation = evaluatePolicy(profile, qTable);
-  return {
-    schemaVersion: 2,
-    id: crypto.randomUUID(),
-    createdAt: new Date().toISOString(),
-    profile,
-    levels: QUALITY_LEVELS,
-    qTable,
-    evaluation,
-  };
-}
-
-export function evaluatePolicy(profile: PolicyProfile, qTable: Record<string, number[]>, steps = 1000): EvaluationSummary {
-  const random = mulberry32(profile.seed + 7_919);
-  let bandwidth = (profile.minBandwidth + profile.maxBandwidth) / 2;
-  let current = Array(profile.viewers).fill(0) as number[];
-  let rewardTotal = 0, switches = 0, freezes = 0, levelTotal = 0, underuseTotal = 0;
-  for (let step = 0; step < steps; step++) {
-    const shock = random() < 0.08 ? (random() * 2 - 1) * 0.7 : 0;
-    const noise = ((random() * 2 - 1) * profile.volatility + shock) * (profile.maxBandwidth - profile.minBandwidth);
-    bandwidth = Math.min(profile.maxBandwidth, Math.max(profile.minBandwidth, bandwidth * 0.8 + ((profile.minBandwidth + profile.maxBandwidth) / 2 + noise) * 0.2));
-    const currentTarget = current.reduce((sum, level) => sum + QUALITY_LEVELS[level].videoBitrate, 0);
-    const ratio = Math.min(1.3, bandwidth / Math.max(currentTarget, 1));
-    const synthetic: PeerTelemetry = {
-      timestamp: step, outboundBitrate: currentTarget / profile.viewers * ratio, inboundBitrate: currentTarget / profile.viewers * ratio,
-      availableOutgoingBitrate: bandwidth / profile.viewers, rtt: profile.latency * (0.8 + random() * 0.8), packetLoss: Math.max(0, profile.loss + (random() - 0.5) * 0.03),
-      jitter: profile.latency / 2500 * (0.5 + random()), framesDropped: ratio < 0.8 ? Math.round((1 - ratio) * 30) : 0, framesDecoded: 60,
-      frameDropRate: ratio < 0.8 ? Math.min(0.4, 1 - ratio) : 0, freezeCount: ratio < 0.55 ? 1 : 0,
-      freezeDuration: ratio < 0.55 ? (0.55 - ratio) * 3 : 0,
-      impairmentSeverity: Math.min(1, Math.max(0, (0.85 - ratio) / 0.5) + profile.loss * 2), jitterBufferDelay: profile.latency / 1000,
-    };
-    const state = discretizeState(Array(profile.viewers).fill(synthetic), current, step % 8);
-    const values = qTable[stateKey(state)];
-    const action = values ? values.indexOf(Math.max(...values)) : encodeAction(Math.max(0, Math.min(4, state.headroom + state.currentA - 2)), Math.max(0, Math.min(4, state.headroom + state.currentB - 2)), profile.viewers);
-    const next = decodeAction(action, profile.viewers);
-    const requested = next.reduce((sum, level) => sum + QUALITY_LEVELS[level].videoBitrate, 0);
-    const overloadRatio = Math.max(0, requested - bandwidth) / Math.max(bandwidth, 1);
-    const impairment = Math.min(1, Math.max(0, overloadRatio - 0.03) / 0.5 + profile.loss * 2);
-    const froze = impairment >= 0.5;
-    rewardTotal += rewardFor(next, current, bandwidth, impairment, profile.rewardMode);
-    switches += next.some((level, index) => level !== current[index]) ? 1 : 0;
-    freezes += froze ? 1 : 0;
-    levelTotal += next.reduce((a, b) => a + b, 0) / next.length;
-    underuseTotal += Math.max(0, bandwidth - requested) / Math.max(bandwidth, 1);
-    current = next;
-  }
-  return { averageReward: rewardTotal / steps, averageLevel: levelTotal / steps, freezeRate: freezes / steps, switchRate: switches / steps, underutilization: underuseTotal / steps };
-}
-
 export function selectAction(policy: QTableArtifact | undefined, state: DiscreteState, viewers: 1 | 2, mode: PolicyProfile["rewardMode"] = "balanced") {
-  const values = policy?.qTable[stateKey(state)];
-  const learned = values?.some((value) => Math.abs(value) > 1e-7);
-  if (values?.length && learned) {
-    const action = values.indexOf(Math.max(...values));
-    return { levels: decodeAction(action, viewers), qValue: values[action], fallback: false };
-  }
+  const values = policy?.qTable[stateKey(state)] ?? [];
+  // An exact zero marks an action that was never tried. It must not beat tried actions with negative values.
+  const best = values.reduce((found, value, index) => Math.abs(value) > 1e-7 && (found < 0 || value > values[found]) ? index : found, -1);
+  if (best >= 0) return { levels: decodeAction(best, viewers), qValue: values[best], fallback: false };
   return safetyDecision(state, viewers, mode);
 }

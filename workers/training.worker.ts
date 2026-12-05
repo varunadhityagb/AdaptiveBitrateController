@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { trainPolicy } from "@/lib/qlearning";
+import { trainPolicy } from "@/lib/qtrain";
 import type { PolicyProfile } from "@/lib/types";
 
 self.onmessage = (event: MessageEvent<PolicyProfile>) => {

@@ -6,9 +6,9 @@ import { Metric } from "@/components/metric";
 import { useSignalPoll } from "@/hooks/use-signal-poll";
 import { QUALITY_LEVELS, formatBitrate } from "@/lib/levels";
 import { getMlpPolicyForMode, getPolicyForMode } from "@/lib/policy-storage";
+import { buildObsInput, capLevels, pushHistory } from "@/lib/policy/inputs";
 import { decidePpo } from "@/lib/policy/ppo";
 import { decideQTable } from "@/lib/policy/qtable";
-import type { ViewerRaw } from "@/lib/policy/spec";
 import { discretizeState, selectAction, stateKey } from "@/lib/qlearning";
 import { createReconnector, RETRY_DELAYS_MS, type Reconnector } from "@/lib/reconnect";
 import { createRoom, getIceServers, leaveRoom, sendSignal, SignalingError } from "@/lib/signaling-client";
@@ -282,11 +282,7 @@ export default function HostPage() {
       const age = Math.min(...active.map((peer) => (Date.now() - peer.lastSwitch) / 1000));
       const state = discretizeState(telemetry, current, age);
       const viewerCount = active.length as 1 | 2;
-      active.forEach((peer, index) => {
-        const t = telemetry[index];
-        peer.deliveryHist = [...peer.deliveryHist, t.outboundBitrate ? t.inboundBitrate / Math.max(t.outboundBitrate, 1) : 1].slice(-4);
-        peer.rttHist = [...peer.rttHist, t.rtt].slice(-4);
-      });
+      active.forEach((peer, index) => Object.assign(peer, pushHistory(peer, telemetry[index])));
       const allowed = supportedLevelIds(source.current!);
       let decision: { levels: number[]; qValue?: number; source: "qtable" | "ppo" | "safety" | "manual"; name?: string };
       if (controllerKind === "manual") {
@@ -296,19 +292,8 @@ export default function HostPage() {
         if (!mlpPolicy) {
           decision = { levels: selectAction(undefined, state, viewerCount, adaptationMode).levels, source: "safety" };
         } else {
-          const viewersRaw: ViewerRaw[] = active.map((peer, index) => ({
-            headroom: telemetry[index].availableOutgoingBitrate
-              ? telemetry[index].availableOutgoingBitrate! / QUALITY_LEVELS[current[index]].videoBitrate : 1,
-            delivery: telemetry[index].outboundBitrate ? telemetry[index].inboundBitrate / telemetry[index].outboundBitrate : 1,
-            rttMs: telemetry[index].rtt, loss: telemetry[index].packetLoss, jitterSec: telemetry[index].jitter,
-            freeze: (telemetry[index].impairmentSeverity ?? 0) >= 0.25, level: current[index],
-            switchAgeSec: (Date.now() - peer.lastSwitch) / 1000,
-            deliveryHist: peer.deliveryHist, rttHist: peer.rttHist,
-          }));
-          const aggregateHeadroom = telemetry.reduce((sum, t, i) => sum + (t.availableOutgoingBitrate ?? QUALITY_LEVELS[current[i]].videoBitrate), 0)
-            / Math.max(current.reduce((sum, level) => sum + QUALITY_LEVELS[level].videoBitrate, 0), 1);
-          const result = decidePpo(mlpPolicy, { viewers: viewersRaw, aggregateHeadroom, mode: adaptationMode },
-            telemetry, current, age, viewerCount, active.map(() => allowed));
+          const input = buildObsInput(telemetry, current, active.map((peer) => (Date.now() - peer.lastSwitch) / 1000), active, adaptationMode);
+          const result = decidePpo(mlpPolicy, input, telemetry, current, age, viewerCount, active.map(() => allowed));
           decision = { levels: result.levels, qValue: result.qValue, source: result.source, name: mlpPolicy.profile.name };
         }
       } else {
@@ -318,7 +303,7 @@ export default function HostPage() {
       }
       const appliedLevels = controllerKind === "manual"
         ? active.map(() => manualLevel)
-        : active.map((_, index) => Math.max(...allowed.filter((level) => level <= (decision.levels[index] ?? 0)), allowed[0]));
+        : capLevels(active.map((_, index) => decision.levels[index] ?? 0), allowed);
       const capped = controllerKind !== "manual" && appliedLevels.some((level, index) => level !== decision.levels[index]);
       const fallback = decision.source === "safety";
       await Promise.all(active.map(async (peer, index) => {

@@ -96,19 +96,20 @@ Estimated capacity is the lower of the available outgoing bitrate and the downli
 
 ### Q-learning
 
-- Sparse tabular Q-tables, trained in a Web Worker.
+- Sparse tabular Q-tables, trained in a Web Worker on the same simulator and decision cycle as the standard comparison.
 - Separate one-client and two-client tables. Two clients use a joint action with 25 level pairs.
-- Learning rate `0.1`, discount factor `0.95`.
+- Discount factor `0.8`. The step size for a state-action pair starts at `1` and shrinks as `1 / (1 + tries)^0.7`, down to `0.01`.
 - Epsilon starts at `1.0` and falls linearly to `0.05`, reaching the floor at about 76% of training.
-- Default `10,000` training steps (labelled "episodes" in the interface; each one is a single transition of one continuous run).
+- Default one million training steps, grouped into 200-step runs over fresh network conditions.
 - Configurable seed; the same profile and seed give the same table and evaluation.
-- The profile sets minimum and maximum bandwidth, volatility, latency, loss, viewer count, and reward mode. Both synthetic clients see identical conditions and share the bandwidth equally.
+- The profile sets the bandwidth range, volatility, base latency, base loss, viewer count, and reward mode. The uplink and each downlink vary independently; RTT and loss vary between runs.
+- States seen fewer than 20 times are left out of the table.
 - Policies are stored in IndexedDB, with JSON import and export.
-- A state that is missing from the table, or has only zero values, goes to the safety controller.
+- A missing state goes to the safety controller. Actions never tried in a state are not chosen.
 
 ### PPO
 
-- MaskablePPO (sb3-contrib) trained offline in Python, one model per room size, each serving all three reward modes.
+- MaskablePPO (sb3-contrib) trained offline in Python, one model per room size, each serving all three reward modes. The training simulator is a checked port of the TypeScript one.
 - Observation order and normalization are defined in `shared/obs-spec.json`.
 - Exported as JSON weight matrices and evaluated in TypeScript.
 - A proposed jump of more than two levels during a freeze goes to the safety controller.
@@ -160,6 +161,10 @@ Network health is judged from the worst client, and each client moves from its o
   - `GET /api/ice-config`
 - TypeScript types live in `lib/types.ts`. Policy artifacts are versioned: schema 2 for Q-tables, schema 3 for PPO.
 
+## Comparing controllers
+
+`npm run compare` evaluates all controllers and two baselines on shared seeded traces with common metrics. See [README.md](./README.md#comparing-controllers).
+
 ## Testing
 
 Current coverage:
@@ -175,10 +180,9 @@ Current coverage:
 - Interface: server playback controls beyond the native ones for files; per-client jitter, frame health, and QoE; aggregate upload and encoding load; Q-values for masked actions and per-action mask reasons; client freeze count; held-out evaluation detail (mean level, switch rate, underutilization are computed for Q-tables but not shown).
 - Verification of encoder parameters after applying them, a record of unsupported controls in the interface, and masking by encoder or device capability.
 - Connection-type hints in the Q-state, a latency reward term, and device encoding limits in synthetic training.
-- Starter profiles for constrained mobile and unstable wireless networks (only a stable broadband default exists).
+- Starter profiles for constrained mobile and unstable wireless networks (only a wide-range default exists).
 - Versioned signaling envelopes and telemetry.
 - Tests for the exported PPO models and TypeScript/Python observation parity, epsilon decay, switching and underutilization behavior, Redis behavior, TTLs, room-code collisions, rate limits, source replacement, two-client contention, and mobile layouts.
-- Recorded evaluation results for the PPO models; the exported policies contain zero placeholders.
 
 ## Acceptance criteria
 
