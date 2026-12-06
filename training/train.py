@@ -15,15 +15,15 @@ from live_webrtc_env import LiveWebRTCEnv  # noqa: E402
 def mask_fn(env):
     return env.action_masks()
 
-def make_env(viewers, seed):
+def make_env(viewers, seed, caps=False):
     def _init():
-        env = LiveWebRTCEnv(viewers=viewers, seed=seed)
+        env = LiveWebRTCEnv(viewers=viewers, seed=seed, caps=caps)
         return ActionMasker(env, mask_fn)
     return _init
 
-def train_for_viewers(viewers: int, total_timesteps: int, n_envs: int, gamma: float, out_dir: str, seed: int):
+def train_for_viewers(viewers: int, total_timesteps: int, n_envs: int, gamma: float, out_dir: str, seed: int, caps: bool = False):
     VecCls = SubprocVecEnv if n_envs > 1 else DummyVecEnv
-    env = VecCls([make_env(viewers, seed=seed * 1000 + s) for s in range(n_envs)])
+    env = VecCls([make_env(viewers, seed=seed * 1000 + s, caps=caps) for s in range(n_envs)])
     model = MaskablePPO(
         "MlpPolicy", env, learning_rate=3e-4, n_steps=256, batch_size=256, n_epochs=10,
         gamma=gamma, gae_lambda=0.95, ent_coef=0.01, policy_kwargs=dict(net_arch=[128, 128]), verbose=1,
@@ -44,8 +44,9 @@ if __name__ == "__main__":
     parser.add_argument("--envs", type=int, default=8)
     parser.add_argument("--gamma", type=float, default=0.9)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--caps", action="store_true", help="train with randomly capped source levels")
     parser.add_argument("--out", default=os.path.dirname(os.path.abspath(__file__)))
     args = parser.parse_args()
     torch.set_num_threads(1)
     for v in args.viewers:
-        train_for_viewers(v, args.timesteps, args.envs, args.gamma, args.out, args.seed)
+        train_for_viewers(v, args.timesteps, args.envs, args.gamma, args.out, args.seed, args.caps)

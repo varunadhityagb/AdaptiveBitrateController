@@ -46,11 +46,15 @@ def reward_for(levels, previous, capacity, impairment, mode):
 class LiveWebRTCEnv(gym.Env):
     """viewers is fixed per instance; train.py trains one model per room size."""
 
-    def __init__(self, viewers: int = 2, seed=None, fixed_mode: str | None = None):
+    def __init__(self, viewers: int = 2, seed=None, fixed_mode: str | None = None, caps: bool = False):
         super().__init__()
         assert viewers in (1, 2)
         self.viewers = viewers
         self.fixed_mode = fixed_mode
+        # caps=True: half the episodes limit the source to levels 0..k (k drawn from 0-3), as supportedLevelIds
+        # does for a camera below 1080p. Requests above k are clamped like capLevels in lib/policy/inputs.ts.
+        self.caps = caps
+        self.max_level = N_LEVELS - 1
         self.action_space = spaces.MultiDiscrete([N_LEVELS] * viewers) if viewers == 2 else spaces.Discrete(N_LEVELS)
         self.observation_space = spaces.Box(low=-5.0, high=5.0, shape=(len(OBS_SPEC["features"]),), dtype=np.float32)
         self._initial_seed = seed
@@ -64,6 +68,9 @@ class LiveWebRTCEnv(gym.Env):
             self.conditions, self.trace = options["conditions"], options["trace"]
         else:
             self.conditions, self.trace = training_episode(self.np_random, self.viewers, EPISODE_STEPS + 1)
+        self.max_level = options.get("max_level", N_LEVELS - 1)
+        if self.caps and "max_level" not in options and self.np_random.random() < 0.5:
+            self.max_level = int(self.np_random.integers(0, N_LEVELS - 1))
         self.mode = options.get("mode") or self.fixed_mode or str(self.np_random.choice(MODES))
         self.t = 0
         self.levels = [0] * self.viewers  # the host page also starts every viewer at Economy
@@ -76,8 +83,8 @@ class LiveWebRTCEnv(gym.Env):
         return self._obs(), {}
 
     def action_masks(self):
-        # No source-capability masking in simulation; every level is legal.
-        return np.ones(N_LEVELS * self.viewers, dtype=bool)
+        # Every level is legal unless the episode's source is capped.
+        return np.tile(np.arange(N_LEVELS) <= self.max_level, self.viewers)
 
     def _observe_interval(self):
         for i, v in enumerate(self.played["viewers"]):
@@ -111,7 +118,7 @@ class LiveWebRTCEnv(gym.Env):
         return np.array(out, dtype=np.float32)
 
     def step(self, action):
-        levels = [int(a) for a in np.atleast_1d(action)]
+        levels = [min(int(a), self.max_level) for a in np.atleast_1d(action)]
         previous = self.levels
         self.t += 1
         sample = self.trace[self.t]

@@ -124,7 +124,22 @@ The standard comparison allows all five levels, but a live source often does not
 | Economy–Medium, 1 | -0.156 | -0.127 | -0.115 | -0.262 | -0.157 |
 | Economy–Medium, 2 | -0.392 | -0.325 | -0.320 | -0.378 | -0.473 |
 
-Under these caps DQN and Double DQN mostly did worse than PPO and the rate-based rule, and often worse than the safety controller, which reverses much of their advantage above. A likely reason is that training never restricts levels, so the best Q-value among the allowed actions was never learned for that situation. A short two-viewer session on one machine with a 480p test camera was consistent with this: with ample headroom, both DQN variants mostly left one viewer at Economy, while PPO held both at Low. Until models are trained with capped sources, PPO is the safer choice for sources below 1080p.
+Under these caps DQN and Double DQN mostly did worse than PPO and the rate-based rule, and often worse than the safety controller, which reverses much of their advantage above. A likely reason is that training never restricts levels, so the best Q-value among the allowed actions was never learned for that situation. A short two-viewer session on one machine with a 480p test camera was consistent with this: with ample headroom, both DQN variants mostly left one viewer at Economy, while PPO held both at Low. PPO is the safer choice for sources below 1080p.
+
+**Training with capped sources did not fix this.** The training environment was given an option to limit the source to levels 0 to *k* in half the episodes (k drawn from 0 to 3), clamping higher requests as the browser does. DQN, Double DQN and PPO were retrained this way at the same settings, three seeds each (DQN and Double DQN 1, 11, 21; PPO 1, 2, 3), for both room sizes. The seed of each method was chosen on validation seeds with a rule written down before scoring (`results/caps/selection.md`: half the uncapped mean, half the mean over the two caps above), and the evaluation seeds (90000+) were then run once. Mean reward, 50 episodes per cell, shipped models trained without caps marked *old*:
+
+| Evaluation seeds | Uncapped | Economy–Low | Economy–Medium | Selection score |
+|---|---:|---:|---:|---:|
+| Rate-based | -0.012 | -0.398 | -0.219 | -0.160 |
+| PPO, cap-trained | -0.101 | -0.394 | -0.209 | -0.201 |
+| PPO, old | -0.106 | -0.396 | -0.213 | -0.205 |
+| Double DQN, cap-trained | -0.032 | -0.505 | -0.269 | -0.210 |
+| Double DQN, old | -0.017 | -0.451 | -0.310 | -0.199 |
+| Safety | -0.079 | -0.428 | -0.271 | -0.214 |
+| DQN, cap-trained | -0.058 | -0.495 | -0.309 | -0.230 |
+| DQN, old | -0.023 | -0.511 | -0.308 | -0.216 |
+
+Cap-trained DQN and Double DQN scored lower than their old versions without caps. With caps the results were mixed: Double DQN was better with Economy–Medium and worse with Economy–Low, DQN was level, and both stayed below the safety controller with Economy–Low. Cap-trained PPO was level with the old PPO, which already masks disallowed levels at inference. The validation seeds gave the same picture, and the seeds varied widely (cap-trained PPO uncapped, from -0.106 to -0.235 across three seeds). A possible reason is that the model cannot see the cap in its observation, so capped and uncapped situations look alike to it; this was not tested, and doing so means adding a feature to `shared/obs-spec.json` and the browser code. The shipped models are unchanged, and the cap-trained models were not exported to the app.
 
 Earlier Q-table results are not directly comparable: the previous table handed 86.5% of decisions to the safety controller, so its score mostly measured that controller. All results come from a synthetic simulator.
 
@@ -144,4 +159,4 @@ A suggested protocol is to train all three reward modes with the same profile an
 - Synthetic training traces may not represent every real network or encoder, and the simulator greatly simplifies real congestion control.
 - The safety controller moves both viewers by the same step from their own levels, based on the worst viewer's network health, so one poor path holds back or downgrades the other.
 - Peer-to-peer fan-out does not scale beyond a small room; larger broadcasts should introduce an SFU.
-- Future work: close the broadband gap for PPO, train DQN with source caps, reduce its switching and freezes, tune PPO as widely as DQN before ranking them, give the two-viewer Q-state per-viewer information, train on recorded real traces, issue expiring TURN credentials, and synchronize policies across authenticated devices.
+- Future work: close the broadband gap for PPO, give the models the source cap as an observation (training with caps alone did not help), reduce its switching and freezes, tune PPO as widely as DQN before ranking them, give the two-viewer Q-state per-viewer information, train on recorded real traces, issue expiring TURN credentials, and synchronize policies across authenticated devices.

@@ -1,6 +1,7 @@
 """Trains one DQN (or Double DQN) model per room size (1 and 2 viewers) on the same environment as
 PPO. Two viewers share one Discrete(25) action, index a * 5 + b, as in encodeAction (lib/qlearning.ts).
-No action is masked in training; the browser masks levels the source cannot deliver."""
+No action is masked in training; the browser masks levels the source cannot deliver. With --caps, half the
+episodes limit the source and the environment clamps higher requests."""
 import argparse
 import os
 import sys
@@ -69,15 +70,15 @@ class DoubleDQN(DQN):
 ALGORITHMS = {"dqn": DQN, "ddqn": DoubleDQN}
 
 
-def make_env(viewers):
+def make_env(viewers, caps=False):
     def _init():
-        env = LiveWebRTCEnv(viewers=viewers)
+        env = LiveWebRTCEnv(viewers=viewers, caps=caps)
         return JointAction(env) if viewers == 2 else env
     return _init
 
 
 def train_for_viewers(args, viewers: int, params: dict):
-    env = DummyVecEnv([make_env(viewers) for _ in range(args.envs)])
+    env = DummyVecEnv([make_env(viewers, args.caps) for _ in range(args.envs)])
     # The model seed also seeds the environments (seed, seed + 1, ...), so keep seeds at least
     # --envs apart to avoid two runs sharing training traces.
     model = ALGORITHMS[args.algo](
@@ -99,6 +100,7 @@ def main():
     parser.add_argument("--viewers", type=int, nargs="+", default=[1, 2], choices=[1, 2])
     parser.add_argument("--timesteps", type=int, default=1_500_000)
     parser.add_argument("--envs", type=int, default=4)
+    parser.add_argument("--caps", action="store_true", help="train with randomly capped source levels")
     parser.add_argument("--seed", type=int, default=None, help="defaults to the shipped model's seed")
     parser.add_argument("--out", default=os.path.dirname(os.path.abspath(__file__)))
     for name, value in BASE.items():
