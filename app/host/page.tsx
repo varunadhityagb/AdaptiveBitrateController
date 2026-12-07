@@ -27,7 +27,7 @@ interface DecisionRecord {
   id: number;
   at: Date;
   controller: string;
-  source: "Q-table" | "PPO" | "DQN" | "Safety" | "Manual";
+  source: "Q-table" | "PPO" | "DQN" | "Double DQN" | "Safety" | "Manual";
   state: DiscreteState;
   qValue?: number;
   transitions: { client: string; from: number; to: number }[];
@@ -47,7 +47,7 @@ function explainDecision(state: DiscreteState, from: number[], to: number[], sou
   let reason: string;
   if (source === "Manual") reason = "Applied the host's manual quality override.";
   else if (source === "PPO") reason = "The exported PPO policy chose the highest-scoring allowed level for each viewer.";
-  else if (source === "DQN") reason = "The exported DQN policy chose the allowed level combination with the highest Q-value.";
+  else if (source === "DQN" || source === "Double DQN") reason = `The exported ${source} policy chose the allowed level combination with the highest Q-value.`;
   else if (source === "Q-table") reason = "Matched this state in the trained table and chose the action with the highest Q-value.";
   else if (state.freeze) reason = "Recent freezing or frame drops triggered a safety downgrade.";
   else if (state.headroom === 0 || state.delivery <= 1) reason = "Delivery is below the current target, so quality was reduced or held.";
@@ -77,7 +77,7 @@ export default function HostPage() {
   const [error, setError] = useState("");
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [persistent, setPersistent] = useState(true);
-  const [controllerKind, setControllerKind] = useState<"qtable" | "ppo" | "dqn" | "manual">("qtable");
+  const [controllerKind, setControllerKind] = useState<"qtable" | "ppo" | "dqn" | "ddqn" | "manual">("qtable");
   const [adaptationMode, setAdaptationMode] = useState<RewardMode>("balanced");
   const [manualLevel, setManualLevel] = useState(2);
   const [busy, setBusy] = useState("");
@@ -291,7 +291,7 @@ export default function HostPage() {
       let decision: { levels: number[]; qValue?: number; source: Decision["source"]; name?: string };
       if (controllerKind === "manual") {
         decision = { levels: Array(viewerCount).fill(manualLevel) as number[], source: "manual" };
-      } else if (controllerKind === "ppo" || controllerKind === "dqn") {
+      } else if (controllerKind === "ppo" || controllerKind === "dqn" || controllerKind === "ddqn") {
         const input = () => buildObsInput(telemetry, current, active.map((peer) => (Date.now() - peer.lastSwitch) / 1000), active, adaptationMode);
         const allowedPerViewer = active.map(() => allowed);
         let result: Decision | undefined;
@@ -301,7 +301,7 @@ export default function HostPage() {
           if (policy) result = decidePpo(policy, input(), telemetry, current, age, viewerCount, allowedPerViewer);
           name = policy?.profile.name;
         } else {
-          const policy = await getDqnPolicyForMode(viewerCount, adaptationMode);
+          const policy = await getDqnPolicyForMode(viewerCount, adaptationMode, controllerKind === "ddqn" ? "double-dqn" : "dqn");
           if (policy) result = decideDqn(policy, input(), telemetry, current, age, viewerCount, allowedPerViewer);
           name = policy?.profile.name;
         }
@@ -324,7 +324,7 @@ export default function HostPage() {
         await applyQuality(peer.pc, desired, source.current!.getVideoTracks()[0]?.getSettings().height, controllerKind === "manual");
         if (peer.channel?.readyState === "open") peer.channel.send(JSON.stringify({ type: "quality", level: desired, fallback, mode: controllerKind === "manual" ? "manual" : adaptationMode }));
       }));
-      const sourceType = SOURCE_LABELS[decision.source];
+      const sourceType = decision.source === "dqn" && controllerKind === "ddqn" ? "Double DQN" : SOURCE_LABELS[decision.source];
       const controller = decision.source === "manual" ? "Manual override"
         : decision.source === "safety" ? `${adaptationMode} safety controller`
         : decision.name ?? `${adaptationMode} ${sourceType}`;
@@ -366,10 +366,10 @@ export default function HostPage() {
           <div className="metric-grid"><Metric label="Quality" value={QUALITY_LEVELS[peer.level].name} /><Metric label="ICE state" value={peer.pc.iceConnectionState} /><Metric label="Outbound" value={formatBitrate(peer.local?.outboundBitrate ?? 0)} /><Metric label="RTT" value={`${Math.round(peer.local?.rtt ?? 0)} ms`} /><Metric label="Loss" value={`${((peer.remote?.packetLoss ?? peer.local?.packetLoss ?? 0) * 100).toFixed(1)}%`} /></div>
         </article>)}
       </div>
-      <div className="panel form-grid compact"><label>Controller<select value={controllerKind} onChange={(event) => setControllerKind(event.target.value as typeof controllerKind)}><option value="qtable">Q-table RL</option><option value="ppo">PPO (exported policy)</option><option value="dqn">DQN (exported policy)</option><option value="manual">Manual quality</option></select></label>
+      <div className="panel form-grid compact"><label>Controller<select value={controllerKind} onChange={(event) => setControllerKind(event.target.value as typeof controllerKind)}><option value="qtable">Q-table RL</option><option value="ppo">PPO (exported policy)</option><option value="dqn">DQN (exported policy)</option><option value="ddqn">Double DQN (exported policy)</option><option value="manual">Manual quality</option></select></label>
         {controllerKind !== "manual" && <label>QoE objective<select value={adaptationMode} onChange={(event) => setAdaptationMode(event.target.value as RewardMode)}><option value="balanced">Balanced</option><option value="quality">Quality</option><option value="stall-avoidant">Stall Avoidant</option></select></label>}
         {controllerKind === "manual" && <label>Quality level<select value={manualLevel} onChange={(event) => setManualLevel(Number(event.target.value))}>{QUALITY_LEVELS.map((level) => <option key={level.id} value={level.id}>{level.name} — {formatBitrate(level.videoBitrate)}</option>)}</select></label>}
-        {controllerKind !== "manual" && <p className="mode-help">A matching {controllerKind === "ppo" ? "imported PPO policy" : controllerKind === "dqn" ? "imported DQN policy" : "trained Q-table"} is used when available. Otherwise the safety controller probes upward after a stable interval instead of remaining at Economy.</p>}
+        {controllerKind !== "manual" && <p className="mode-help">A matching {controllerKind === "ppo" ? "imported PPO policy" : controllerKind === "dqn" ? "imported DQN policy" : controllerKind === "ddqn" ? "imported Double DQN policy" : "trained Q-table"} is used when available. Otherwise the safety controller probes upward after a stable interval instead of remaining at Economy.</p>}
       </div>
       <a className="text-link" href="/train">Train or activate another policy →</a>
     </aside>

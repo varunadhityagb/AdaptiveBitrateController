@@ -84,7 +84,7 @@ python export_policy.py --algo dqn ddqn     # writes dqn_v*.json, ddqn_v*.json a
 cd .. && npm run compare -- --embed
 ```
 
-Import `dqn_v1.json` and `dqn_v2.json` (or the `ddqn_` pair) on the **Policies** page and choose **Controller → DQN**. Both pairs run under that one controller; if both are imported, **Activate** pins one for its room size, and otherwise the newest is used. Only one policy can be pinned at a time, so to use Double DQN for both room sizes, import only the `ddqn_` files. Unlike PPO, each model serves one room size, and two viewers share one choice among 25 level pairs.
+Import `dqn_v1.json` and `dqn_v2.json`, the `ddqn_` pair, or both, on the **Policies** page, then choose **Controller → DQN** or **Controller → Double DQN**. The file for the current number of viewers is picked automatically; **Activate** is not needed. Unlike PPO, each model serves one room size, and two viewers share one choice among 25 level pairs.
 
 The DQN models were trained with all five levels available and mostly do worse than PPO when the source caps them (any source below 1080p). See [REPORT.md](./REPORT.md#sources-that-cap-the-levels).
 

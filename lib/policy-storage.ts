@@ -67,6 +67,7 @@ export function getMlpPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifact["
   return networkPolicyForMode(isMlpPolicy, viewers, rewardMode);
 }
 
-export function getDqnPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifact["profile"]["rewardMode"]) {
-  return networkPolicyForMode(isDqnPolicy, viewers, rewardMode);
+export function getDqnPolicyForMode(viewers: 1 | 2, rewardMode: QTableArtifact["profile"]["rewardMode"], algorithm: DqnPolicyArtifact["algorithm"]) {
+  const isAlgorithm = (p: PolicyArtifact): p is DqnPolicyArtifact => isDqnPolicy(p) && p.algorithm === algorithm;
+  return networkPolicyForMode(isAlgorithm, viewers, rewardMode);
 }
